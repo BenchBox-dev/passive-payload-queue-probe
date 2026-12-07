@@ -11,7 +11,11 @@ jobs:
   proof:
     name: synthetic-queue-${{ matrix.obligation }}
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
     strategy:
       fail-fast: false
       matrix:
@@ -66,4 +70,19 @@ jobs:
               flatten | any(.user.login == "joeharris76" and .commit_id == $head and
                 .state == "COMMENTED" and .body == ("Synthetic SHIP for base " + $base))
             ' <<<"$verdict" >/dev/null
+            branch=${ref#refs/heads/}
+            # Only this dedicated sandbox fixture exercises workflow_dispatch.
+            if test "$(jq -er .head.ref <<<"$pull")" = test/dispatch-live-queue; then
+              gh workflow run dispatch-proof.yml --repo "$GITHUB_REPOSITORY" --ref "$branch" -f candidate="$candidate"
+              run=
+              for _ in $(seq 15); do
+                run=$(gh api -X GET "$repo/actions/workflows/dispatch-proof.yml/runs" \
+                  -f event=workflow_dispatch -f branch="$branch" -f head_sha="$candidate" \
+                  --jq '[.workflow_runs[] | select(.head_sha == "'"$candidate"'")] | .[0].id // empty')
+                if test -n "$run"; then break; fi
+                sleep 4
+              done
+              test -n "$run"
+              gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 5 --exit-status
+            fi
           fi
