@@ -43,6 +43,31 @@ jobs:
           jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo and .base.ref == "main"' <<<"$pull" >/dev/null
           head=$(jq -er .head.sha <<<"$pull")
           printf 'PR=%s queue_ref=%s base=%s head=%s candidate=%s obligation=%s\n' "$pr" "$ref" "$base" "$head" "$candidate" "$OBLIGATION"
+          if test "$OBLIGATION" = review; then
+            # shellcheck disable=SC2016
+            queue=$(gh api graphql -F number="$pr" -f query='
+              query($number: Int!) {
+                repository(owner: "BenchBox-dev", name: "passive-payload-queue-probe") {
+                  pullRequest(number: $number) { id headRefOid isInMergeQueue mergeQueueEntry { id } }
+                  mergeQueue(branch: "main") {
+                    configuration { mergeMethod maximumEntriesToMerge }
+                    entries(first: 1) { nodes {
+                      id baseCommit { oid } headCommit { oid }
+                      pullRequest { id number headRefOid }
+                    } }
+                  }
+                }
+              }')
+            jq -c '.data.repository | {pr:.pullRequest, entry:.mergeQueue.entries.nodes[0]}' <<<"$queue"
+            jq -e --arg base "$base" --arg candidate "$candidate" --arg head "$head" --argjson pr "$pr" '
+              .data.repository as $repo | $repo.mergeQueue.entries.nodes as $entries |
+              $repo.pullRequest.isInMergeQueue == true and ($entries | length) == 1 and
+              $repo.mergeQueue.configuration == {mergeMethod:"SQUASH", maximumEntriesToMerge:1} and
+              $entries[0].id == $repo.pullRequest.mergeQueueEntry.id and
+              $entries[0].pullRequest == {id:$repo.pullRequest.id, number:$pr, headRefOid:$head} and
+              $entries[0].baseCommit.oid == $base and $entries[0].headCommit.oid == $candidate
+            ' <<<"$queue" >/dev/null
+          fi
           object() { gh api "$repo/contents/$1?ref=$2" --jq .sha; }
           pr_object=$(object "$OBLIGATION.txt" "$head")
           candidate_object=$(object "$OBLIGATION.txt" "$candidate")
