@@ -1,0 +1,59 @@
+name: Synthetic queue proof
+on:
+  pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  proof:
+    name: synthetic-queue-${{ matrix.obligation }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        obligation: [data, review]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      OBLIGATION: ${{ matrix.obligation }}
+    steps:
+      - name: Verify the synthetic candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          if test "$GITHUB_EVENT_NAME" = pull_request; then
+            # Queue admission is not integration validation. These check runs
+            # intentionally prove only the presence of the synthetic input.
+            head=$(jq -er .pull_request.head.sha "$GITHUB_EVENT_PATH")
+            gh api "$repo/contents/$OBLIGATION.txt?ref=$head" --jq .sha
+            exit 0
+          fi
+          ref=$(jq -er .merge_group.head_ref "$GITHUB_EVENT_PATH")
+          candidate=$(jq -er .merge_group.head_sha "$GITHUB_EVENT_PATH")
+          base=$(jq -er .merge_group.base_sha "$GITHUB_EVENT_PATH")
+          [[ "$ref" =~ ^refs/heads/gh-readonly-queue/main/pr-([1-9][0-9]*)-[0-9a-f]{40}$ ]]
+          pr=${BASH_REMATCH[1]}
+          test "$candidate" = "$GITHUB_SHA"
+          test "$(gh api "$repo/git/ref/${ref#refs/}" --jq .object.sha)" = "$candidate"
+          pull=$(gh api "$repo/pulls/$pr")
+          jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo and .base.ref == "main"' <<<"$pull" >/dev/null
+          head=$(jq -er .head.sha <<<"$pull")
+          printf 'PR=%s queue_ref=%s base=%s head=%s candidate=%s obligation=%s\n' "$pr" "$ref" "$base" "$head" "$candidate" "$OBLIGATION"
+          object() { gh api "$repo/contents/$1?ref=$2" --jq .sha; }
+          pr_object=$(object "$OBLIGATION.txt" "$head")
+          candidate_object=$(object "$OBLIGATION.txt" "$candidate")
+          test "$candidate_object" = "$pr_object"
+          if test "$OBLIGATION" = data; then
+            expected=$(object expected.txt "$base")
+            test "$candidate_object" = "$expected"
+          else
+            verdict=$(gh api --paginate --slurp "$repo/pulls/$pr/reviews")
+            jq -e --arg head "$head" --arg base "$base" '
+              flatten | any(.user.login == "joeharris76" and .commit_id == $head and
+                .state == "COMMENTED" and .body == ("Synthetic SHIP for base " + $base))
+            ' <<<"$verdict" >/dev/null
+          fi
