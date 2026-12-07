@@ -1,1 +1,1 @@
-Synthetic metadata for the fixed sample.
+Synthetic metadata reviewed against the earlier main commit.
