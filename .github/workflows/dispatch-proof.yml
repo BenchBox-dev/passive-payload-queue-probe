@@ -1,0 +1,26 @@
+name: Synthetic managed-ref dispatch proof
+run-name: Synthetic managed-ref dispatch ${{ inputs.candidate }}
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Exact synthetic queue candidate SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  receipt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CANDIDATE: ${{ inputs.candidate }}
+    steps:
+      - name: Verify exact managed ref and dispatched SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = BenchBox-dev/passive-payload-queue-probe
+          [[ "$GITHUB_REF" =~ ^refs/heads/gh-readonly-queue/main/pr-[1-9][0-9]*-[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$CANDIDATE"
+          printf 'Synthetic dispatch ran on %s at %s\n' "$GITHUB_REF" "$GITHUB_SHA"
