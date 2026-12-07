@@ -38,9 +38,19 @@ jobs:
           [[ "$ref" =~ ^refs/heads/gh-readonly-queue/main/pr-([1-9][0-9]*)-[0-9a-f]{40}$ ]]
           pr=${BASH_REMATCH[1]}
           test "$candidate" = "$GITHUB_SHA"
+          test "$(jq -er .merge_group.base_ref "$GITHUB_EVENT_PATH")" = refs/heads/main
+          test "$GITHUB_REF" = "$ref"
+          test "$base" = "${ref##*-}"
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$base"
+          gh api "$repo/git/commits/$candidate" |
+            jq -e --arg base "$base" '[.parents[].sha] == [$base]' >/dev/null
           test "$(gh api "$repo/git/ref/${ref#refs/}" --jq .object.sha)" = "$candidate"
           pull=$(gh api "$repo/pulls/$pr")
-          jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and .head.repo.full_name == $repo and .base.ref == "main"' <<<"$pull" >/dev/null
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg base "$base" '
+            .state == "open" and .draft == false and .head.repo.full_name == $repo and
+            .base.repo.full_name == $repo and .base.ref == "main" and .base.sha == $base and
+            ([.labels[].name | ascii_downcase] | index("no-auto-merge") | not)
+          ' <<<"$pull" >/dev/null
           head=$(jq -er .head.sha <<<"$pull")
           printf 'PR=%s queue_ref=%s base=%s head=%s candidate=%s obligation=%s\n' "$pr" "$ref" "$base" "$head" "$candidate" "$OBLIGATION"
           object() { gh api "$repo/contents/$1?ref=$2" --jq .sha; }
