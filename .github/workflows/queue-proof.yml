@@ -2,6 +2,7 @@ name: Synthetic queue proof
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
     types: [checks_requested]
 permissions:
@@ -16,6 +17,7 @@ jobs:
       contents: read
       pull-requests: read
       actions: write
+      statuses: write
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +35,9 @@ jobs:
             # Queue admission is not integration validation. These check runs
             # intentionally prove only the presence of the synthetic input.
             head=$(jq -er .pull_request.head.sha "$GITHUB_EVENT_PATH")
+            if test "$OBLIGATION" = review; then
+              jq -e '[.pull_request.labels[].name] | index("no-auto-merge") | not' "$GITHUB_EVENT_PATH" >/dev/null
+            fi
             gh api "$repo/contents/$OBLIGATION.txt?ref=$head" --jq .sha
             exit 0
           fi
@@ -64,6 +69,10 @@ jobs:
           if test "$OBLIGATION" = data; then
             expected=$(object expected.txt "$base")
             test "$candidate_object" = "$expected"
+            if test "$(jq -er .head.ref <<<"$pull")" = test/queue-late-hold; then
+              gh api --method POST "$repo/statuses/$candidate" -f state=success -f context=synthetic-snapshot-taken --jq .context
+              sleep 80
+            fi
           else
             verdict=$(gh api --paginate --slurp "$repo/pulls/$pr/reviews")
             jq -e --arg head "$head" --arg base "$base" '
