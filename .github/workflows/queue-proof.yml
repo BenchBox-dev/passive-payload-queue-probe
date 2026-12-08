@@ -69,7 +69,7 @@ jobs:
           if test "$OBLIGATION" = data; then
             expected=$(object expected.txt "$base")
             test "$candidate_object" = "$expected"
-            if test "$(jq -er .head.ref <<<"$pull")" = test/queue-late-hold; then
+            if test "$(jq -er .head.ref <<<"$pull")" = test/queue-dequeue-before-hold; then
               gh api --method POST "$repo/statuses/$candidate" -f state=success -f context=synthetic-snapshot-taken --jq .context
               sleep 80
             fi
